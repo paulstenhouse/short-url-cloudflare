@@ -410,8 +410,12 @@ function analyticsClientApp() {
   });
 }
 
-export const ADMIN_JS = `(${adminClientApp.toString()})();\n`;
-export const ANALYTICS_JS = `(${analyticsClientApp.toString()})();\n`;
+// Wrangler's bundler (esbuild keepNames) inserts __name(fn, "name") calls into
+// function bodies. Those survive toString() but the helper does not exist in
+// the browser, so define a no-op before the client code runs.
+const NAME_SHIM = 'var __name = function (fn) { return fn; };\n';
+export const ADMIN_JS = `${NAME_SHIM}(${adminClientApp.toString()})();\n`;
+export const ANALYTICS_JS = `${NAME_SHIM}(${analyticsClientApp.toString()})();\n`;
 
 export const ADMIN_HTML = `<!DOCTYPE html>
 <html lang="en">
