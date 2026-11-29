@@ -1,0 +1,12 @@
+# Local secrets for `wrangler dev` and tests. Copy to .dev.vars (gitignored).
+# In production set these with `npx wrangler secret put <NAME>` instead.
+#
+# Generate values with:
+#   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+
+# Required. At least 32 characters; admin routes return 503 otherwise.
+ADMIN_KEY=replace-with-a-random-string-of-at-least-32-characters
+
+# Recommended. Salt for hashing visitor IPs in analytics. Without it the
+# Worker stores only the truncated network (/24 for IPv4, /48 for IPv6).
+IP_HASH_SALT=replace-with-another-random-string
