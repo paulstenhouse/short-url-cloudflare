@@ -10,4 +10,11 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
+  server: {
+    // Forward API calls to `npm run dev:worker` (wrangler dev on :8787) so the
+    // SPA talks to the Worker same-origin, without CORS.
+    proxy: {
+      '/api': 'http://localhost:8787',
+    },
+  },
 })

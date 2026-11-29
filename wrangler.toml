@@ -1,29 +1,42 @@
-name = "cloudflare-shorturl-demo"
+name = "go"
 main = "src/worker.js"
-compatibility_date = "2024-01-01"
+compatibility_date = "2026-11-20"
 compatibility_flags = ["nodejs_compat"]
 
-# Custom domain configuration
-[[routes]]
-pattern = "short-url-demo.kardoe.com"
-custom_domain = true
+# Optional custom domain (uncomment and set your own hostname):
+# [[routes]]
+# pattern = "go.example.com"
+# custom_domain = true
 
-# Database configuration
+# Database configuration (`npm run setup` fills in database_name/database_id)
 [[d1_databases]]
 binding = "GO_LINKS"
-database_name = "cloudflare-shorturl-demo"
-database_id = "7000ee3e-650c-4ea6-96bc-fc3e94f9ed80"
+database_name = "go"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 
-# Environment variables
+# Workers Rate Limiting binding: caps admin/analytics requests per client IP.
+# period must be 10 or 60 seconds. namespace_id is any number unique to your
+# account. The D1 failed-attempt lockout below still applies without it.
+[[ratelimits]]
+name = "AUTH_RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 60, period = 60 }
+
+# Daily maintenance: analytics retention and rate_limit pruning
+[triggers]
+crons = ["17 3 * * *"]
+
+# Non-secret configuration.
+# Secrets are NOT set here. Set them with:
+#   npx wrangler secret put ADMIN_KEY      (required, at least 32 characters)
+#   npx wrangler secret put IP_HASH_SALT   (recommended, random string)
+# For local development put them in .dev.vars (see .dev.vars.example).
 [vars]
-# Demo Configuration
-DEMO_MODE = "true"
-DEMO_DATA_RETENTION_HOURS = "1"      # Clear data older than 1 hour
-ADMIN_KEY = "secure-admin-key"       # Public demo key
-DEFAULT_REDIRECT = "https://short-url-demo.kardoe.com/admin"
-DEFAULT_TIMEZONE = "America/New_York"
+DEFAULT_REDIRECT = "https://www.example.com"
+DEFAULT_TIMEZONE = "America/New_York"   # Used to display server-rendered times; stored times are UTC
+ANALYTICS_RETENTION_DAYS = "90"         # Delete analytics older than this; "0" keeps them forever
 
-# Rate limiting configuration (more lenient for demo)
+# Failed-auth lockout (D1)
 RATE_LIMIT_MAX_ATTEMPTS = "20"       # Max failed auth attempts per window
 RATE_LIMIT_WINDOW_MINUTES = "15"     # Time window in minutes
 RATE_LIMIT_BLOCK_DURATION_MINUTES = "30"  # How long to block after exceeding limit

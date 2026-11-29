@@ -201,23 +201,26 @@ async function handleLogin() {
   }
 }
 
-// Generate secure admin key in format: ab-cdef-gh1j (lowercase alphanumeric)
+// Generate a random admin key: 32 bytes from the OS CSPRNG, base64url (43 chars)
 function generateAdminKey() {
-  const chars = 'abcdefghijklmnopqrstuvwxyz0123456789';
-  
-  const randomString = (length) => {
-    let result = '';
-    for (let i = 0; i < length; i++) {
-      result += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return result;
-  };
-  
-  const part1 = randomString(2);  // 2 characters
-  const part2 = randomString(4);  // 4 characters  
-  const part3 = randomString(4);  // 4 characters
-  
-  return `${part1}-${part2}-${part3}`;
+  return crypto.randomBytes(32).toString('base64url');
+}
+
+const MIN_ADMIN_KEY_LENGTH = 32;
+
+// Worker and D1 names are interpolated into wrangler commands, so restrict them.
+function isValidResourceName(name) {
+  return /^[a-z0-9][a-z0-9-]{0,62}$/.test(name);
+}
+
+// Store a value as a Worker secret. The value is passed on stdin, never on the
+// command line or in wrangler.toml.
+function putWorkerSecret(name, value) {
+  execSync(`npx wrangler secret put ${name}`, {
+    input: value,
+    stdio: ['pipe', 'inherit', 'inherit'],
+    encoding: 'utf8',
+  });
 }
 
 // No longer need Pages checking since this is Worker-only
@@ -288,6 +291,10 @@ async function createDatabase() {
           continue;
         }
         
+        if (!isValidResourceName(newName.trim())) {
+          error('Use lowercase letters, digits and hyphens only');
+          continue;
+        }
         dbName = newName.trim();
         break;
       }
@@ -342,6 +349,10 @@ async function checkWorkerName() {
           continue;
         }
         
+        if (!isValidResourceName(newName.trim())) {
+          error('Use lowercase letters, digits and hyphens only');
+          continue;
+        }
         workerName = newName.trim();
         break;
       }
@@ -354,7 +365,7 @@ async function checkWorkerName() {
 }
 
 // Update wrangler.toml with configuration
-async function updateWranglerConfig(workerName, databaseId, databaseName, adminKey, defaultRedirect) {
+async function updateWranglerConfig(workerName, databaseId, databaseName, defaultRedirect) {
   header('Updating Configuration');
   
   try {
@@ -377,12 +388,6 @@ async function updateWranglerConfig(workerName, databaseId, databaseName, adminK
     config = config.replace(
       /database_name = "[^"]*"/,
       `database_name = "${databaseName}"`
-    );
-    
-    // Update admin key
-    config = config.replace(
-      /ADMIN_KEY = "[^"]*"/,
-      `ADMIN_KEY = "${adminKey}"`
     );
     
     // Update default redirect
@@ -487,241 +492,83 @@ async function buildAndDeploy(workerName) {
   }
 }
 
-// Generate setup summary markdown file
-async function generateSetupSummary(deploymentUrl, adminKey, defaultRedirect) {
+// Generate setup summary markdown file. It deliberately does NOT contain the
+// admin key: the key is shown once in the terminal and stored only as a
+// Worker secret.
+async function generateSetupSummary(deploymentUrl, defaultRedirect) {
   const timestamp = new Date().toISOString().split('T')[0];
-  const summaryContent = `# Short URL Service - Setup Complete! 🎉
+  const summaryContent = `# Short URL Service - Setup Complete
 
 **Setup Date:** ${timestamp}
-**Service Status:** ✅ Active and Ready
 
-## 🔗 Your URLs
+## Your URLs
 
-### Main Service
-\`\`\`
-${deploymentUrl}
-\`\`\`
+- Service: \`${deploymentUrl}\`
+- Admin panel: \`${deploymentUrl}/admin\` (enter your admin key in the login form)
 
-### Admin Panel
-\`\`\`
-${deploymentUrl}/admin?key=${adminKey}
-\`\`\`
+## Admin key
 
-### Analytics Page (for any short code)
-\`\`\`
-${deploymentUrl}/analytics/{shortCode}?key=${adminKey}
-\`\`\`
+The admin key was printed once in the terminal during setup and stored as the
+Worker secret \`ADMIN_KEY\`. It is not written to this file or to wrangler.toml.
+Keep it in a password manager. To rotate it:
 
-## 🔐 Admin Credentials
-
-**Admin Key:** 
-\`\`\`
-${adminKey}
-\`\`\`
-
-> ⚠️ **Important:** Save this admin key securely! You'll need it to access the admin panel and API endpoints.
-
-## 🛠 API Endpoints
-
-All admin API endpoints require the \`key\` parameter with your admin key.
-
-### Links Management
-
-#### List All Links
 \`\`\`bash
-curl "${deploymentUrl}/api/admin/links?key=${adminKey}"
+npx wrangler secret put ADMIN_KEY
 \`\`\`
 
-#### Create New Link
+## API
+
+Every admin API call needs an \`Authorization: Bearer\` header. The key is not
+accepted in the query string.
+
 \`\`\`bash
-curl -X POST "${deploymentUrl}/api/admin/links?key=${adminKey}" \\
+export ADMIN_KEY='paste-your-key-here'
+
+# List links
+curl -H "Authorization: Bearer $ADMIN_KEY" "${deploymentUrl}/api/admin/links"
+
+# Create a link
+curl -X POST "${deploymentUrl}/api/admin/links" \\
+  -H "Authorization: Bearer $ADMIN_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{
-    "shortCode": "example",
-    "destinationUrl": "https://example.com",
-    "notes": "Example link"
-  }'
+  -d '{"shortCode": "example", "destinationUrl": "https://example.com", "notes": "Example link"}'
+
+# Update / delete / reset statistics
+curl -X PUT    "${deploymentUrl}/api/admin/links/{id}" -H "Authorization: Bearer $ADMIN_KEY" \\
+  -H "Content-Type: application/json" -d '{"shortCode": "updated", "destinationUrl": "https://example.org"}'
+curl -X DELETE "${deploymentUrl}/api/admin/links/{id}" -H "Authorization: Bearer $ADMIN_KEY"
+curl -X POST   "${deploymentUrl}/api/admin/links/{id}/reset" -H "Authorization: Bearer $ADMIN_KEY"
+
+# Analytics (JSON) and the analytics page (HTML)
+curl -H "Authorization: Bearer $ADMIN_KEY" "${deploymentUrl}/api/admin/analytics?linkId=1&limit=100"
+curl -H "Authorization: Bearer $ADMIN_KEY" "${deploymentUrl}/analytics/example"
 \`\`\`
 
-#### Update Link
+## Configuration
+
+- Default redirect: ${defaultRedirect}
+- Non-secret settings live in \`wrangler.toml\` ([vars]); redeploy with \`npm run deploy\`.
+- Secrets: \`ADMIN_KEY\` (required), \`IP_HASH_SALT\` (set automatically by setup).
+
+## Custom domain (optional)
+
+In the Cloudflare dashboard open Workers & Pages, select your Worker, then
+Settings -> Domains & Routes -> Add -> Custom domain, or add a \`[[routes]]\`
+entry with \`custom_domain = true\` to wrangler.toml and redeploy.
+
+## Maintenance
+
 \`\`\`bash
-curl -X PUT "${deploymentUrl}/api/admin/links/{id}?key=${adminKey}" \\
-  -H "Content-Type: application/json" \\
-  -d '{
-    "shortCode": "updated",
-    "destinationUrl": "https://updated-example.com",
-    "notes": "Updated link"
-  }'
+npx wrangler tail                  # live logs
+npm run deploy                     # deploy the Worker
+npm run db:migrate:remote          # apply new D1 migrations
 \`\`\`
-
-#### Delete Link
-\`\`\`bash
-curl -X DELETE "${deploymentUrl}/api/admin/links/{id}?key=${adminKey}"
-\`\`\`
-
-#### Reset Link Statistics
-\`\`\`bash
-curl -X POST "${deploymentUrl}/api/admin/links/{id}/reset?key=${adminKey}"
-\`\`\`
-
-### Analytics
-
-#### Get Analytics Data
-\`\`\`bash
-curl "${deploymentUrl}/api/admin/analytics?key=${adminKey}"
-\`\`\`
-
-#### Get Analytics with Filters
-\`\`\`bash
-curl "${deploymentUrl}/api/admin/analytics?key=${adminKey}&linkId=1&startDate=2024-01-01&endDate=2024-12-31&country=US&limit=100"
-\`\`\`
-
-## 🧪 Test Your Setup
-
-### 1. Test Admin Panel Access
-Click this link to access your admin panel:
-[${deploymentUrl}/admin?key=${adminKey}](${deploymentUrl}/admin?key=${adminKey})
-
-### 2. Create Your First Short Link
-1. Go to the admin panel
-2. Click "Create New Link"
-3. Enter a short code (e.g., "test")
-4. Enter a destination URL (e.g., "https://google.com")
-5. Click "Create Link"
-
-### 3. Test the Short Link
-Visit: \`${deploymentUrl}/test\` (replace "test" with your short code)
-
-### 4. View Analytics
-Visit: \`${deploymentUrl}/analytics/test?key=${adminKey}\`
-
-## ⚙️ Configuration
-
-Your service is configured with:
-- **Default Redirect:** ${defaultRedirect}
-- **Admin Key:** ${adminKey}
-- **Database:** Cloudflare D1 (automatically managed)
-
-To update these settings, edit \`wrangler.toml\` and redeploy with \`npm run deploy\`.
-
-## 📖 Usage Examples
-
-### Creating Links Programmatically
-\`\`\`javascript
-const response = await fetch('${deploymentUrl}/api/admin/links?key=${adminKey}', {
-  method: 'POST',
-  headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({
-    shortCode: 'my-link',
-    destinationUrl: 'https://example.com',
-    notes: 'Created via API'
-  })
-});
-
-const link = await response.json();
-console.log('Created link:', link);
-\`\`\`
-
-### Getting Analytics Data
-\`\`\`javascript
-const response = await fetch('${deploymentUrl}/api/admin/analytics?key=${adminKey}');
-const analytics = await response.json();
-console.log('Analytics:', analytics);
-\`\`\`
-
-## 🌐 Use Your Own Domain (Optional)
-
-You can use your own custom domain instead of the Cloudflare-provided URL.
-
-### Prerequisites
-- Domain already added to your Cloudflare account
-- Domain DNS managed by Cloudflare
-
-### Steps to Add Custom Domain
-
-1. **Go to Cloudflare Dashboard**
-   - Visit [dash.cloudflare.com](https://dash.cloudflare.com/)
-   - Select your account
-
-2. **Navigate to Pages**
-   - Go to "Workers & Pages" → "Pages"
-   - Find your "go" project and click on it
-
-3. **Add Custom Domain**
-   - Click the "Custom domains" tab
-   - Click "Set up a custom domain"
-   - Enter your domain (e.g., \`go.yourdomain.com\` or \`links.yourdomain.com\`)
-   - Click "Continue"
-
-4. **DNS Configuration**
-   - Cloudflare will automatically add the required DNS records
-   - If your domain is on Cloudflare, this happens instantly
-   - If not, you'll see DNS records to add manually
-
-5. **Wait for Activation**
-   - SSL certificate will be automatically provisioned
-   - Usually takes 1-5 minutes for activation
-
-### After Adding Custom Domain
-
-Your service will be available at:
-- **Custom URL:** \`https://go.yourdomain.com\`
-- **Admin Panel:** \`https://go.yourdomain.com/admin?key=${adminKey}\`
-- **Short Links:** \`https://go.yourdomain.com/yourcode\`
-
-### Recommended Domain Patterns
-- \`go.yourdomain.com\` - Simple and clear
-- \`links.yourdomain.com\` - Descriptive
-- \`s.yourdomain.com\` - Very short
-- \`l.yourdomain.com\` - Ultra short
-
-## 🔧 Maintenance
-
-### View Logs
-\`\`\`bash
-npx wrangler tail
-\`\`\`
-
-### Update and Redeploy
-\`\`\`bash
-npm run build
-npm run deploy
-\`\`\`
-
-### Database Operations
-\`\`\`bash
-# Apply new migrations
-npm run db:migrate
-
-# Access database directly
-npx wrangler d1 execute go --command "SELECT * FROM links;"
-\`\`\`
-
-## 🆘 Support
-
-If you encounter issues:
-1. Check the [Cloudflare Workers dashboard](https://dash.cloudflare.com/)
-2. View logs with \`npx wrangler tail\`
-3. Verify your admin key is correct
-4. Ensure your Cloudflare account has sufficient permissions
-
-## 🔒 Security Notes
-
-- Your admin key provides full access to your short URL service
-- Keep it secure and don't share it publicly
-- Consider rotating it periodically by updating \`ADMIN_KEY\` in \`wrangler.toml\`
-- All URLs must use HTTPS for security
-
----
-
-**Generated:** ${new Date().toISOString()}
-**Service URL:** ${deploymentUrl}
 `;
 
   try {
     const summaryPath = path.join(process.cwd(), 'SETUP_COMPLETE.md');
     fs.writeFileSync(summaryPath, summaryContent);
-    success('Setup summary saved to SETUP_COMPLETE.md');
+    success('Setup summary saved to SETUP_COMPLETE.md (it does not contain the admin key)');
     return summaryPath;
   } catch (err) {
     warning('Could not save setup summary file');
@@ -778,9 +625,9 @@ async function main() {
     
     if (useCustomKey.toLowerCase() === 'n' || useCustomKey.toLowerCase() === 'no') {
       while (true) {
-        adminKey = await prompt('Enter your custom admin key (minimum 6 characters): ');
-        if (!adminKey || adminKey.trim().length < 6) {
-          error('Admin key must be at least 6 characters long');
+        adminKey = await prompt(`Enter your custom admin key (minimum ${MIN_ADMIN_KEY_LENGTH} characters): `);
+        if (!adminKey || adminKey.trim().length < MIN_ADMIN_KEY_LENGTH) {
+          error(`Admin key must be at least ${MIN_ADMIN_KEY_LENGTH} characters long`);
           continue;
         }
         adminKey = adminKey.trim();
@@ -798,39 +645,49 @@ async function main() {
     const workerName = await checkWorkerName();
     
     // Step 7: Update configuration
-    await updateWranglerConfig(workerName, databaseId, databaseName, adminKey, defaultRedirect);
+    await updateWranglerConfig(workerName, databaseId, databaseName, defaultRedirect);
     
     // Step 8: Apply migrations
     await applyMigrations(databaseName);
     
     // Step 9: Deploy
     const deploymentUrl = await buildAndDeploy(workerName);
-    
-    // Step 10: Generate setup summary and show results
-    const summaryPath = await generateSetupSummary(deploymentUrl, adminKey, defaultRedirect);
-    
-    header('Setup Complete! 🎉');
-    
+
+    // Step 10: Store secrets (after the Worker exists). Values go over stdin.
+    header('Storing Secrets');
+    try {
+      putWorkerSecret('ADMIN_KEY', adminKey);
+      putWorkerSecret('IP_HASH_SALT', crypto.randomBytes(32).toString('base64url'));
+      success('ADMIN_KEY and IP_HASH_SALT stored as Worker secrets');
+    } catch (err) {
+      error('Failed to store secrets. Run these yourself before using the admin panel:');
+      info('  npx wrangler secret put ADMIN_KEY');
+      info('  npx wrangler secret put IP_HASH_SALT');
+    }
+
+    // Step 11: Generate setup summary and show results
+    const summaryPath = await generateSetupSummary(deploymentUrl, defaultRedirect);
+
+    header('Setup Complete!');
+
     success('Your short URL service is ready!');
     console.log();
-    info(`🌐 Service URL: ${deploymentUrl}`);
-    info(`🔐 Admin Panel: ${deploymentUrl}/admin?key=${adminKey}`);
-    info(`📊 Analytics: ${deploymentUrl}/analytics/{shortCode}?key=${adminKey}`);
+    info(`Service URL: ${deploymentUrl}`);
+    info(`Admin Panel: ${deploymentUrl}/admin`);
     console.log();
-    warning('Important: Your complete setup details have been saved!');
+    warning('Your admin key is shown ONCE below. Save it in a password manager now.');
+    warning('It is not written to wrangler.toml or SETUP_COMPLETE.md.');
+    console.log();
+    log(`  ${adminKey}`, colors.bright);
+    console.log();
     if (summaryPath) {
-      success(`📄 Complete setup guide: ${summaryPath}`);
-      info('This file contains all your URLs, API endpoints, and admin credentials.');
+      success(`Setup guide: ${summaryPath}`);
     }
-    console.log();
-    info(`Admin Key: ${adminKey}`);
-    console.log();
-    info('🚀 Next steps:');
-    info('1. Open SETUP_COMPLETE.md for full documentation');
-    info('2. Test your admin panel by clicking the link above');
-    info('3. Create your first short link!');
-    info('4. Consider adding a custom domain (see SETUP_COMPLETE.md for instructions)');
-    
+    info('Next steps:');
+    info('1. Open the admin panel and log in with the key above');
+    info('2. Create your first short link');
+    info('3. Optionally add a custom domain (see SETUP_COMPLETE.md)');
+
   } catch (err) {
     error('Setup failed');
     error(err.message);

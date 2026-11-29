@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import { AdminAuth } from '@/components/AdminAuth';
 import { LinkManager } from '@/components/LinkManager';
 import { AnalyticsDashboard } from '@/components/AnalyticsDashboard';
-import { ApiService } from '@/lib/api';
+import { ApiService, loadAdminKey, saveAdminKey } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Link, BarChart3, LogOut } from 'lucide-react';
 
@@ -12,33 +12,31 @@ function App() {
   const [activeTab, setActiveTab] = useState<'links' | 'analytics'>('links');
 
   useEffect(() => {
-    // Check URL params for admin key
-    const urlParams = new URLSearchParams(window.location.search);
-    const keyFromUrl = urlParams.get('key');
-    if (keyFromUrl) {
-      setAdminKey(keyFromUrl);
-      setApiService(new ApiService(keyFromUrl));
-      // Keep the key in URL - don't clean it
+    // Old bookmarks may contain ?key=. Strip it without using it: the admin
+    // key must never be part of a URL (history, logs, Referer headers).
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('key')) {
+      url.searchParams.delete('key');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+    }
+    const stored = loadAdminKey();
+    if (stored) {
+      setAdminKey(stored);
+      setApiService(new ApiService(stored));
     }
   }, []);
 
   const handleAuthenticated = (key: string) => {
+    saveAdminKey(key);
     setAdminKey(key);
     setApiService(new ApiService(key));
-    // Add key to URL params
-    const url = new URL(window.location.href);
-    url.searchParams.set('key', key);
-    window.history.pushState({}, '', url);
   };
 
   const handleLogout = () => {
+    saveAdminKey(null);
     setAdminKey(null);
     setApiService(null);
     setActiveTab('links');
-    // Remove key from URL params
-    const url = new URL(window.location.href);
-    url.searchParams.delete('key');
-    window.history.pushState({}, '', url);
   };
 
   if (!adminKey || !apiService) {

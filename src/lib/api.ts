@@ -1,6 +1,37 @@
 import type { Link, AnalyticsEntry, CreateLinkRequest, UpdateLinkRequest } from '@/types';
 
 const API_BASE = '/api/admin';
+const STORAGE_KEY = 'shortUrlAdminKey';
+
+// The admin key is kept in sessionStorage (cleared when the tab closes) and
+// sent only in the Authorization header, never in a URL.
+export function loadAdminKey(): string | null {
+  try {
+    return sessionStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function saveAdminKey(key: string | null): void {
+  try {
+    if (key) sessionStorage.setItem(STORAGE_KEY, key);
+    else sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Storage unavailable: the key stays in memory only.
+  }
+}
+
+/** Return the URL's href only if it is http(s); otherwise null. */
+export function safeHttpUrl(value: string | null | undefined): URL | null {
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url : null;
+  } catch {
+    return null;
+  }
+}
 
 export class ApiService {
   private adminKey: string;
@@ -11,13 +42,15 @@ export class ApiService {
 
   private async request(endpoint: string, options: RequestInit = {}) {
     const url = new URL(endpoint, window.location.origin);
-    url.searchParams.set('key', this.adminKey);
 
     try {
       const response = await fetch(url.toString(), {
         ...options,
+        cache: 'no-store',
+        referrerPolicy: 'no-referrer',
         headers: {
           'Content-Type': 'application/json',
+          Authorization: `Bearer ${this.adminKey}`,
           ...options.headers,
         },
       });
