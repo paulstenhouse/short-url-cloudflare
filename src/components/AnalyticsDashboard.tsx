@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { ApiService } from '@/lib/api';
+import { ApiService, safeHttpUrl } from '@/lib/api';
 import type { AnalyticsEntry, Link } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -251,19 +251,22 @@ export function AnalyticsDashboard({ apiService }: AnalyticsDashboardProps) {
                       <TableCell>{entry.country || '-'}</TableCell>
                       <TableCell>{entry.city || '-'}</TableCell>
                       <TableCell>
-                        {entry.referer ? (
-                          <a
-                            href={entry.referer}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex items-center gap-1 text-blue-600 hover:underline max-w-xs truncate"
-                          >
-                            {new URL(entry.referer).hostname}
-                            <ExternalLink className="h-3 w-3" />
-                          </a>
-                        ) : (
-                          'Direct'
-                        )}
+                        {(() => {
+                          if (!entry.referer) return 'Direct';
+                          const ref = safeHttpUrl(entry.referer);
+                          if (!ref) return <span className="text-gray-500">Other</span>;
+                          return (
+                            <a
+                              href={ref.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="flex items-center gap-1 text-blue-600 hover:underline max-w-xs truncate"
+                            >
+                              {ref.hostname}
+                              <ExternalLink className="h-3 w-3" />
+                            </a>
+                          );
+                        })()}
                       </TableCell>
                       <TableCell>
                         {new Date(entry.timestamp).toLocaleString()}

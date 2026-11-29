@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { ApiService } from '@/lib/api';
+import { ApiService, safeHttpUrl } from '@/lib/api';
 import type { Link } from '@/types';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -189,15 +189,19 @@ export function LinkManager({ apiService }: LinkManagerProps) {
                   <TableRow key={link.id}>
                     <TableCell className="font-mono">{link.short_code}</TableCell>
                     <TableCell>
-                      <a
-                        href={link.destination_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center gap-1 text-blue-600 hover:underline max-w-xs truncate"
-                      >
-                        {link.destination_url}
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
+                      {safeHttpUrl(link.destination_url) ? (
+                        <a
+                          href={safeHttpUrl(link.destination_url)!.href}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1 text-blue-600 hover:underline max-w-xs truncate"
+                        >
+                          {link.destination_url}
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
+                      ) : (
+                        <span className="max-w-xs truncate">{link.destination_url}</span>
+                      )}
                     </TableCell>
                     <TableCell>{link.click_count}</TableCell>
                     <TableCell>{new Date(link.created_at).toLocaleDateString()}</TableCell>
