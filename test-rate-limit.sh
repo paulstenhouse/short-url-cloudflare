@@ -7,8 +7,8 @@ set -e
 
 # Configuration
 WORKER_URL="${WORKER_URL:-http://localhost:8787}"  # Use local dev server by default
-ADMIN_KEY="${ADMIN_KEY:-demo-admin-key-12345}"
-WRONG_KEY="wrong-key-12345"
+: "${ADMIN_KEY:?Set ADMIN_KEY to the key in your .dev.vars}"
+WRONG_KEY="wrong-key-0123456789abcdefghijklmnopqrstuv"
 
 echo "================================================"
 echo "Rate Limiting Test Suite"
@@ -25,7 +25,7 @@ NC='\033[0m' # No Color
 # Test 1: Normal request with correct key
 echo "Test 1: Normal authenticated request"
 echo "-------------------------------------"
-response=$(curl -s -o /dev/null -w "%{http_code}" "$WORKER_URL/api/admin/links?key=$ADMIN_KEY")
+response=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $ADMIN_KEY" "$WORKER_URL/api/admin/links")
 if [ "$response" -eq 200 ]; then
     echo -e "${GREEN}✓ PASS${NC} - Authenticated request succeeded (200)"
 else
@@ -36,7 +36,7 @@ echo ""
 # Test 2: Single failed authentication attempt
 echo "Test 2: Single failed authentication attempt"
 echo "---------------------------------------------"
-response=$(curl -s -o /dev/null -w "%{http_code}" "$WORKER_URL/api/admin/links?key=$WRONG_KEY")
+response=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $WRONG_KEY" "$WORKER_URL/api/admin/links")
 if [ "$response" -eq 401 ]; then
     echo -e "${GREEN}✓ PASS${NC} - Failed auth returned 401"
 else
@@ -49,7 +49,7 @@ echo "Test 3: Multiple failed attempts (5 total)"
 echo "-------------------------------------------"
 failed_count=0
 for i in {1..5}; do
-    response=$(curl -s -o /dev/null -w "%{http_code}" "$WORKER_URL/api/admin/links?key=$WRONG_KEY")
+    response=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $WRONG_KEY" "$WORKER_URL/api/admin/links")
     if [ "$response" -eq 401 ]; then
         ((failed_count++))
     fi
@@ -68,7 +68,7 @@ echo "Test 4: Exceed rate limit (6 more attempts = 11 total)"
 echo "-------------------------------------------------------"
 block_triggered=false
 for i in {1..6}; do
-    response=$(curl -s -o /dev/null -w "%{http_code}" "$WORKER_URL/api/admin/links?key=$WRONG_KEY")
+    response=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $WRONG_KEY" "$WORKER_URL/api/admin/links")
     if [ "$response" -eq 429 ]; then
         block_triggered=true
         echo -e "${GREEN}✓ PASS${NC} - Rate limit triggered on attempt $i (429 response)"
@@ -86,7 +86,7 @@ echo ""
 # Test 5: Verify block persists
 echo "Test 5: Verify IP remains blocked"
 echo "----------------------------------"
-response=$(curl -s -w "\nHTTP_CODE:%{http_code}" "$WORKER_URL/api/admin/links?key=$WRONG_KEY")
+response=$(curl -s -w "\nHTTP_CODE:%{http_code}" -H "Authorization: Bearer $WRONG_KEY" "$WORKER_URL/api/admin/links")
 http_code=$(echo "$response" | grep "HTTP_CODE" | cut -d':' -f2)
 body=$(echo "$response" | sed '/HTTP_CODE/d')
 
@@ -104,7 +104,7 @@ echo ""
 echo "Test 6: Successful authentication clears rate limit"
 echo "----------------------------------------------------"
 echo "  Authenticating with correct key..."
-response=$(curl -s -o /dev/null -w "%{http_code}" "$WORKER_URL/api/admin/links?key=$ADMIN_KEY")
+response=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $ADMIN_KEY" "$WORKER_URL/api/admin/links")
 
 if [ "$response" -eq 200 ]; then
     echo -e "${GREEN}✓ PASS${NC} - Authentication succeeded (200)"
@@ -114,7 +114,7 @@ if [ "$response" -eq 200 ]; then
 
     # Try with wrong key again - should get 401, not 429
     echo "  Testing if rate limit was cleared..."
-    response=$(curl -s -o /dev/null -w "%{http_code}" "$WORKER_URL/api/admin/links?key=$WRONG_KEY")
+    response=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $WRONG_KEY" "$WORKER_URL/api/admin/links")
 
     if [ "$response" -eq 401 ]; then
         echo -e "${GREEN}✓ PASS${NC} - Rate limit cleared (got 401 instead of 429)"
@@ -133,7 +133,7 @@ echo "Test 7: Analytics endpoint rate limiting"
 echo "-----------------------------------------"
 # Try with wrong key multiple times
 for i in {1..12}; do
-    response=$(curl -s -o /dev/null -w "%{http_code}" "$WORKER_URL/analytics/test?key=$WRONG_KEY")
+    response=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $WRONG_KEY" "$WORKER_URL/analytics/test")
     if [ "$response" -eq 429 ]; then
         echo -e "${GREEN}✓ PASS${NC} - Analytics endpoint rate limiting works (429 on attempt $i)"
         break
